@@ -41,7 +41,7 @@ For the existing Vercel project, set `MOCKMEE_API_ORIGIN` in the Production envi
 
 The Zebra and Zallet templates target a shared Linux host. Build an [indexer-enabled Zebra](https://zebra.zfnd.org/user/indexers.html) that matches the [Zallet state format](https://zcash.github.io/zallet/guide/setup.html). Install `zebrad`, `zallet`, and its `zallet-zebra` companion in `/opt/mockmee/bin`. Create the `mockmee-chain` system account, install the testnet TOML files under `/etc/mockmee`, and install the chain units. Start Zebra and let it sync. Initialize and back up the testnet wallet, configure the authenticated loopback RPC, and start Zallet. Run the provider preflight with the backend environment, then set `MOCKMEE_CHECKOUT_ENABLED=true` and restart the API when both CoinGecko and Zallet pass.
 
-Install the Rust CLI using the [Mockmee SDK instructions](https://github.com/Al-User12/mockmee-sdk). Cargo builds the Rust packages as dependencies of that CLI.
+Install the Rust CLI using the [Mockmee SDK instructions](https://github.com/mockmee/mockmee-sdk). Cargo builds the Rust packages as dependencies of that CLI.
 
 ## API overview
 
@@ -69,7 +69,7 @@ Set `MOCKMEE_TEST_DATABASE_URL` to a development PostgreSQL connection and rerun
 ## Related repositories
 
 - [Mockmee Frontend](https://github.com/Al-User12/mockmee-frontend)
-- [Mockmee Packages](https://github.com/Al-User12/mockmee-packages)
-- [Mockmee SDK](https://github.com/Al-User12/mockmee-sdk)
+- [Mockmee Packages](https://github.com/mockmee/mockmee-packages)
+- [Mockmee SDK](https://github.com/mockmee/mockmee-sdk)
 
 This is a testnet prototype. Overpay inference, automatic refunds, and on-chain receipt anchoring are planned milestones.
