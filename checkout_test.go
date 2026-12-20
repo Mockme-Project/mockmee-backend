@@ -204,6 +204,23 @@ func TestLateOutputCannotCompleteExpiredOrder(t *testing.T) {
 	}
 }
 
+func TestDisabledCheckoutDoesNotRequireProviders(t *testing.T) {
+	a := app{}
+	handler := a.handler()
+	health := httptest.NewRecorder()
+	handler.ServeHTTP(health, httptest.NewRequest("GET", "/v1/health", nil))
+	if health.Code != http.StatusOK || !strings.Contains(health.Body.String(), `"checkout_enabled":false`) {
+		t.Fatalf("unexpected staged health response: %d %s", health.Code, health.Body.String())
+	}
+	for _, route := range []string{"/v1/orders", "/v1/reads"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest("POST", route, nil))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s should stay unavailable while providers are disabled, got %d", route, response.Code)
+		}
+	}
+}
+
 func TestShortAssessmentAndMissingHourlySample(t *testing.T) {
 	from := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
 	end := from.Add(3 * time.Hour)

@@ -1,0 +1,22 @@
+[Unit]
+Description=Mockmee Zallet testnet wallet
+After=mockmee-zebra.service
+Requires=mockmee-zebra.service
+
+[Service]
+User=mockmee-chain
+Group=mockmee-chain
+StateDirectory=mockmee-chain
+StateDirectoryMode=0700
+ExecStart=/opt/mockmee/bin/zallet -d /var/lib/mockmee-chain/zallet -c /etc/mockmee/zallet.testnet.toml start
+Restart=on-failure
+RestartSec=20s
+TimeoutStopSec=120s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[network]
+network = "Testnet"
+listen_addr = "127.0.0.1:18233"
+
+[state]
+cache_dir = "/var/lib/mockmee-chain/zebra"
+
+[rpc]
+listen_addr = "127.0.0.1:18232"
+indexer_listen_addr = "127.0.0.1:18230"
+cookie_dir = "/var/lib/mockmee-chain/zebra"
+enable_cookie_auth = true
+
+[sync]
+download_concurrency_limit = 12
+full_verify_concurrency_limit = 4
+parallel_cpu_threads = 1

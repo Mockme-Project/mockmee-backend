@@ -1,0 +1,21 @@
+{
+	admin off
+	default_sni {$MOCKMEE_PUBLIC_IP}
+}
+
+{$MOCKMEE_PUBLIC_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		respond 404
+	}
+}

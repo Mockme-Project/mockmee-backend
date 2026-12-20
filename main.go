@@ -58,7 +58,10 @@ func (q *quoteLimit) allow(now time.Time) bool {
 func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"network": "zcash:testnet", "status": "running"})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"network": "zcash:testnet", "status": "running",
+			"checkout_enabled": a.wallet != nil, "pricing_configured": a.market != nil,
+		})
 	})
 	mux.HandleFunc("GET /v1/signing-key", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"public_key": hex.EncodeToString(a.signer.publicKey()), "key_id": a.signer.keyID()})
@@ -101,6 +104,10 @@ func session(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 }
 
 func (a *app) read(w http.ResponseWriter, r *http.Request) {
+	if a.market == nil {
+		fail(w, http.StatusServiceUnavailable, "CoinGecko pricing is awaiting configuration.")
+		return
+	}
 	id, tokenHash, ok := session(w, r)
 	if !ok {
 		return
@@ -189,6 +196,10 @@ func (a *app) checkout(w http.ResponseWriter, record orderRecord) {
 }
 
 func (a *app) start(w http.ResponseWriter, r *http.Request) {
+	if a.wallet == nil {
+		fail(w, http.StatusServiceUnavailable, "Testnet checkout is awaiting wallet setup.")
+		return
+	}
 	id, tokenHash, ok := session(w, r)
 	if !ok {
 		return
@@ -269,7 +280,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	for _, name := range []string{"DATABASE_URL", "COINGECKO_DEMO_API_KEY", "MOCKMEE_SIGNING_SEED_HEX", "ZALLET_RPC_URL", "ZALLET_RPC_USER", "ZALLET_RPC_PASSWORD", "ZALLET_ACCOUNT_UUID"} {
+	for _, name := range []string{"DATABASE_URL", "MOCKMEE_SIGNING_SEED_HEX"} {
 		if os.Getenv(name) == "" {
 			return fmt.Errorf("%s is required", name)
 		}
@@ -278,10 +289,12 @@ func run(ctx context.Context) error {
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return errors.New("MOCKMEE_SIGNING_SEED_HEX must contain a 32-byte hex seed")
 	}
-	endpoint, err := url.Parse(os.Getenv("ZALLET_RPC_URL"))
-	if err != nil || endpoint.User != nil || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
-		(endpoint.Scheme != "https" && (endpoint.Scheme != "http" || !loopback(endpoint.Hostname()))) {
-		return errors.New("ZALLET_RPC_URL must use HTTPS or loopback HTTP, with credentials set separately")
+	checkoutEnabled := true
+	if value := os.Getenv("MOCKMEE_CHECKOUT_ENABLED"); value != "" {
+		checkoutEnabled, err = strconv.ParseBool(value)
+		if err != nil {
+			return errors.New("MOCKMEE_CHECKOUT_ENABLED must be true or false")
+		}
 	}
 	confirmations := int64(3)
 	if value := os.Getenv("MOCKMEE_CONFIRMATIONS"); value != "" {
@@ -301,22 +314,33 @@ func run(ctx context.Context) error {
 		return errors.New("could not initialize PostgreSQL schema")
 	}
 	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	wallet := zallet{client: client, endpoint: endpoint.String(), user: os.Getenv("ZALLET_RPC_USER"), password: os.Getenv("ZALLET_RPC_PASSWORD"), account: os.Getenv("ZALLET_ACCOUNT_UUID")}
-	if err := wallet.checkTestnet(startup); err != nil {
-		return fmt.Errorf("could not verify the Zallet testnet wallet: %T", err)
-	}
 	a := &app{
-		market: &coinGecko{client: client, base: "https://api.coingecko.com/api/v3", key: os.Getenv("COINGECKO_DEMO_API_KEY"), cache: make(map[string]snapshot)},
-		wallet: wallet, orders: orders{db}, now: time.Now,
+		orders: orders{db}, now: time.Now,
 		signer: signer{ed25519.NewKeyFromSeed(seed)}, confirmations: confirmations,
+	}
+	if key := os.Getenv("COINGECKO_DEMO_API_KEY"); key != "" {
+		a.market = &coinGecko{client: client, base: "https://api.coingecko.com/api/v3", key: key, cache: make(map[string]snapshot)}
+	}
+	if checkoutEnabled {
+		if a.market == nil {
+			return errors.New("COINGECKO_DEMO_API_KEY is required when checkout is enabled")
+		}
+		a.wallet, err = configuredWallet(startup, client)
+		if err != nil {
+			return err
+		}
 	}
 	workerDone := make(chan struct{})
 	worker, stopWorker := context.WithCancel(ctx)
 	defer func() { stopWorker(); <-workerDone }()
-	go func() {
-		defer close(workerDone)
-		a.orders.watch(worker, a.wallet, a.signer, a.confirmations)
-	}()
+	if a.wallet != nil {
+		go func() {
+			defer close(workerDone)
+			a.orders.watch(worker, a.wallet, a.signer, a.confirmations)
+		}()
+	} else {
+		close(workerDone)
+	}
 	address := os.Getenv("MOCKMEE_HTTP_ADDR")
 	if address == "" {
 		address = "127.0.0.1:8080"
@@ -333,6 +357,24 @@ func run(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func configuredWallet(ctx context.Context, client *http.Client) (wallet, error) {
+	for _, key := range []string{"ZALLET_RPC_URL", "ZALLET_RPC_USER", "ZALLET_RPC_PASSWORD", "ZALLET_ACCOUNT_UUID"} {
+		if os.Getenv(key) == "" {
+			return nil, fmt.Errorf("%s is required when checkout is enabled", key)
+		}
+	}
+	endpoint, err := url.Parse(os.Getenv("ZALLET_RPC_URL"))
+	if err != nil || endpoint.User != nil || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
+		(endpoint.Scheme != "https" && (endpoint.Scheme != "http" || !loopback(endpoint.Hostname()))) {
+		return nil, errors.New("ZALLET_RPC_URL must use HTTPS or loopback HTTP, with credentials set separately")
+	}
+	z := zallet{client: client, endpoint: endpoint.String(), user: os.Getenv("ZALLET_RPC_USER"), password: os.Getenv("ZALLET_RPC_PASSWORD"), account: os.Getenv("ZALLET_ACCOUNT_UUID")}
+	if err := z.checkTestnet(ctx); err != nil {
+		return nil, fmt.Errorf("could not verify the Zallet testnet wallet: %T", err)
+	}
+	return z, nil
 }
 
 func loopback(host string) bool {

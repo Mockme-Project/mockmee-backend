@@ -1,0 +1,23 @@
+[Unit]
+Description=Mockmee HTTPS reverse proxy
+After=network-online.target mockmee-api.service
+Wants=network-online.target mockmee-api.service
+
+[Service]
+DynamicUser=true
+StateDirectory=mockmee-edge
+Environment=XDG_DATA_HOME=/var/lib/mockmee-edge
+Environment=XDG_CONFIG_HOME=/var/lib/mockmee-edge
+EnvironmentFile=/etc/mockmee/edge.env
+ExecStart=/opt/mockmee/bin/caddy run --config /etc/mockmee/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

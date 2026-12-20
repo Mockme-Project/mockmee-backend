@@ -1,0 +1,21 @@
+[Unit]
+Description=Mockmee testnet API
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+User=mockmee
+Group=mockmee
+EnvironmentFile=/etc/mockmee/backend.env
+ExecStart=/opt/mockmee/bin/mockmee-api
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

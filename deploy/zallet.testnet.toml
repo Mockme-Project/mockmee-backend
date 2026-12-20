@@ -1,0 +1,35 @@
+backend = "zebra"
+
+[builder.limits]
+
+[consensus]
+network = "test"
+
+[database]
+
+[external]
+
+[features]
+as_of_version = "0.0.0"
+
+[features.deprecated]
+
+[features.experimental]
+
+[indexer]
+validator_address = "127.0.0.1:18232"
+validator_cookie_path = "/var/lib/mockmee-chain/zebra/.cookie"
+
+[indexer.read_state_service]
+grpc_address = "127.0.0.1:18230"
+zebra_state_path = "/var/lib/mockmee-chain/zebra"
+
+[keystore]
+
+[note_management]
+
+[rpc]
+bind = ["127.0.0.1:28232"]
+
+[sync]
+recover_batch_size = 100

@@ -31,11 +31,23 @@ go run .
 
 The service listens at `http://127.0.0.1:8080` by default. Run `python3 scripts/check-testnet.py --coingecko-only` to check the Demo key while Zallet is syncing. The preflight is read-only and creates no invoices.
 
+## Deploy to Linux
+
+The [systemd and Caddy templates](deploy/) support a staged deployment. Install the Go binary as `/opt/mockmee/bin/mockmee-api`, give the `mockmee` system user access to its PostgreSQL database, and put the database URL, signing seed, and `MOCKMEE_CHECKOUT_ENABLED=false` in the root-owned `/etc/mockmee/backend.env` with mode `0600`. Keep a protected backup of the deployment signing seed to preserve receipt verification across rebuilds.
+
+Install Caddy as `/opt/mockmee/bin/caddy`, copy `deploy/Caddyfile` to `/etc/mockmee/Caddyfile`, and set `MOCKMEE_PUBLIC_IP` in `/etc/mockmee/edge.env`. Allow inbound TCP 80 and 443 for HTTPS and certificate issuance. Install and enable the API and edge units from `deploy/`. Go, PostgreSQL, and the wallet RPC can stay on loopback or use local sockets. Caddy serves `/v1/*` over HTTPS. Check `/v1/health` and `/v1/signing-key` against the public origin before connecting the frontend.
+
+For the existing Vercel project, set `MOCKMEE_API_ORIGIN` in the Production environment to the HTTPS backend origin with no path, then redeploy. Check `/api/mockmee/v1/health` on the frontend domain. Keep CoinGecko and Zallet credentials on the backend host.
+
+The Zebra and Zallet templates target a shared Linux host. Build an [indexer-enabled Zebra](https://zebra.zfnd.org/user/indexers.html) that matches the [Zallet state format](https://zcash.github.io/zallet/guide/setup.html). Install `zebrad`, `zallet`, and its `zallet-zebra` companion in `/opt/mockmee/bin`. Create the `mockmee-chain` system account, install the testnet TOML files under `/etc/mockmee`, and install the chain units. Start Zebra and let it sync. Initialize and back up the testnet wallet, configure the authenticated loopback RPC, and start Zallet. Run the provider preflight with the backend environment, then set `MOCKMEE_CHECKOUT_ENABLED=true` and restart the API when both CoinGecko and Zallet pass.
+
+Install the Rust CLI using the [Mockmee SDK instructions](https://github.com/Al-User12/mockmee-sdk). Cargo builds the Rust packages as dependencies of that CLI.
+
 ## API overview
 
 | Route | Use |
 | --- | --- |
-| `GET /v1/health` | Local service and testnet status |
+| `GET /v1/health` | Service, testnet, pricing configuration, and checkout state |
 | `GET /v1/signing-key` | Issuer Ed25519 public key and key ID |
 | `POST /v1/reads` | Validate a completed call and capture an hourly price snapshot |
 | `POST /v1/orders` | Create or resume the testnet invoice for a preview |

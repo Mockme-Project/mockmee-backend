@@ -1,0 +1,22 @@
+[Unit]
+Description=Mockmee Zebra testnet node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mockmee-chain
+Group=mockmee-chain
+StateDirectory=mockmee-chain
+StateDirectoryMode=0700
+ExecStart=/opt/mockmee/bin/zebrad -c /etc/mockmee/zebra.testnet.toml start
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=120s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
