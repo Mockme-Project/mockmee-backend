@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS mm_receipts (
 CREATE INDEX IF NOT EXISTS mm_receipts_pub ON mm_receipts(posted_at DESC) WHERE published;
 CREATE INDEX IF NOT EXISTS mm_receipts_caller ON mm_receipts(lower(caller));
 CREATE INDEX IF NOT EXISTS mm_receipts_post ON mm_receipts(post_key);
+CREATE TABLE IF NOT EXISTS mm_notary (
+    seq bigint PRIMARY KEY REFERENCES mm_receipts(seq),
+    address text NOT NULL UNIQUE,
+    memo text NOT NULL UNIQUE,
+    claimed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS mm_price_chunks (chunk bigint PRIMARY KEY, data jsonb NOT NULL);
 `
 

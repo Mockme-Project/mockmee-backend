@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,6 +70,28 @@ type analysis struct {
 	Text    string
 	Prices  snapshot
 	Details *unscoredPost
+	Record  *postRecord
+}
+
+// This domain is separate from scored, paid ledger receipts. The signature
+// attests to the source and observation, never to a prediction or authorship.
+type postRecord struct {
+	Kind       string       `json:"kind"`
+	ObservedAt string       `json:"observed_at"`
+	PostedAt   string       `json:"posted_at"`
+	PostURL    string       `json:"post_url,omitempty"`
+	Caller     string       `json:"caller"`
+	Text       string       `json:"text"`
+	TextSource string       `json:"text_source"`
+	Symbols    []string     `json:"symbols,omitempty"`
+	Contracts  []string     `json:"contracts,omitempty"`
+	ZEC        *observation `json:"zec_usd,omitempty"`
+}
+
+type observation struct {
+	Source string `json:"source"`
+	First  point  `json:"first"`
+	Last   point  `json:"last"`
 }
 
 type unscoredPost struct {
@@ -77,12 +100,15 @@ type unscoredPost struct {
 	Contracts []string `json:"contracts,omitempty"`
 }
 
-var contractMention = regexp.MustCompile(`(?i)\b(?:ca|contract(?:\s+address)?|mint\s+address)\s*[:=]\s*([[:alnum:]]+)`)
+var contractMention = regexp.MustCompile(`\b(0[xX][a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})\b`)
+var postTicker = regexp.MustCompile(`[$#]([a-zA-Z][a-zA-Z0-9]{0,14})\b`)
+var postLink = regexp.MustCompile(`(?i)https?://\S+`)
 var evmContract = regexp.MustCompile(`(?i)^0x[0-9a-f]{40}$`)
 
 func mentions(text string) (symbols, contracts []string) {
+	text = postLink.ReplaceAllString(text, " ")
 	seenSymbols := map[string]bool{}
-	for _, m := range cashtag.FindAllStringSubmatch(text, -1) {
+	for _, m := range postTicker.FindAllStringSubmatch(text, -1) {
 		symbol := strings.ToUpper(m[1])
 		if !seenSymbols[symbol] {
 			symbols = append(symbols, symbol)
@@ -132,9 +158,9 @@ func noCall(caller, text, message string) analysis {
 	if message == "" {
 		switch {
 		case zecWord.MatchString(text):
-			message = "The post mentions ZEC. A check needs an explicit ZEC price target."
+			message = "ZEC was mentioned without a measurable price target. No score was assigned."
 		case len(symbols) > 0 || len(contracts) > 0:
-			message = "Price checks currently support ZEC."
+			message = "You can check current prices for these tokens. Prediction scoring covers ZEC."
 		default:
 			message = "A check needs a ZEC price target, such as $ZEC to $500."
 		}
@@ -190,15 +216,24 @@ func (a *app) analyze(ctx context.Context, in readInput) (analysis, error) {
 	}
 
 	now := a.now()
+	if posted.After(now) {
+		return analysis{}, &readError{http.StatusUnprocessableEntity, "invalid_input", "The post date is in the future."}
+	}
+	record := func(reason string) (analysis, error) {
+		res := noCall(caller, text, reason)
+		res.Record = &postRecord{Kind: "mockmee.post.v1", ObservedAt: utc(now), PostedAt: utc(posted), PostURL: postURL,
+			Caller: caller, Text: text, TextSource: textSource, Symbols: res.Details.Symbols, Contracts: res.Details.Contracts}
+		return res, nil
+	}
 	if posted.Before(now.Add(-364 * 24 * time.Hour)) {
-		return analysis{}, &readError{http.StatusUnprocessableEntity, "price_unavailable", "Price history only reaches back 364 days."}
+		return record("This post is outside the 364-day price history. Current token prices are still available.")
 	}
 	ext, by := a.extract(ctx, text)
 	if ext.Found && ext.Symbol != "" && ext.Symbol != "ZEC" {
-		return noCall(caller, text, "Price checks currently support ZEC. The detected call targets another asset."), nil
+		return record("The target refers to another token. Prediction scoring covers ZEC.")
 	}
 	if !ext.Found || ext.Symbol != "ZEC" || !zecWord.MatchString(text) || ext.Direction != "long" && ext.Direction != "short" || ext.TargetValue <= 0 {
-		return noCall(caller, text, ""), nil
+		return record("")
 	}
 
 	days := 7.0
@@ -214,7 +249,7 @@ func (a *app) analyze(ctx context.Context, in readInput) (analysis, error) {
 		}
 	}
 	if err := checkWindow(posted, deadline, now); err != nil {
-		return analysis{}, err
+		return record(err.Error())
 	}
 	prices, err := a.market.History(ctx, posted, deadline)
 	if err != nil {
@@ -226,7 +261,7 @@ func (a *app) analyze(ctx context.Context, in readInput) (analysis, error) {
 	}
 	mult, label, err := targetMultiple(ext, call)
 	if err != nil {
-		return noCall(caller, text, "The target needs to match the direction of the ZEC call."), nil
+		return record("The target needs to match the direction of the ZEC call.")
 	}
 	rec := &readRecord{
 		ID: "rd_" + randHex(10), PostURL: postURL, PostKey: postKey, TextSource: textSource,
@@ -317,7 +352,27 @@ func (a *app) read(w http.ResponseWriter, r *http.Request) {
 			"caller_meta": map[string]any{"x_verified": res.Read.XVerified, "text_source": res.Read.TextSource, "extracted_by": res.Read.ExtractedBy},
 		})
 	case "none":
-		writeJSON(w, http.StatusOK, map[string]any{"status": "none", "caller": res.Caller, "text": res.Text, "details": res.Details})
+		response := map[string]any{"status": "none", "caller": res.Caller, "text": res.Text, "details": res.Details}
+		if rec := res.Record; rec != nil && len(a.signer.key) > 0 {
+			posted, _ := time.Parse(time.RFC3339, rec.PostedAt)
+			end := a.now().Add(-time.Hour).Truncate(time.Hour)
+			if week := posted.Add(7 * 24 * time.Hour); week.Before(end) {
+				end = week
+			}
+			if a.market != nil && slices.Contains(rec.Symbols, "ZEC") && end.Sub(posted) >= 2*time.Hour && !posted.Before(a.now().Add(-364*24*time.Hour)) {
+				ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+				defer cancel()
+				if history, err := a.market.History(ctx, posted, end); err == nil {
+					if pts, _, err := window(history, posted, end); err == nil {
+						rec.ZEC = &observation{Source: history.Source, First: pts[0], Last: pts[len(pts)-1]}
+					}
+				}
+			}
+			if body, digest, err := canonical(rec); err == nil {
+				response["record"] = a.signer.envelope(body, digest)
+			}
+		}
+		writeJSON(w, http.StatusOK, response)
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"status": res.Status})
 	}

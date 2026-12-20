@@ -20,14 +20,15 @@ import (
 )
 
 type config struct {
-	priceZat int64
-	minCalls int
-	freeHour int
-	payMode  string // wallet | free | off
-	aiBase   string
-	aiKey    string
-	aiModel  string
-	xBearer  string
+	notaryFrom int64
+	priceZat   int64
+	minCalls   int
+	freeHour   int
+	payMode    string // wallet | free | off
+	aiBase     string
+	aiKey      string
+	aiModel    string
+	xBearer    string
 }
 
 type app struct {
@@ -53,7 +54,7 @@ func (a *app) handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"network": "zcash:testnet", "status": "running", "checkout_enabled": a.paymentOn(), "pricing_configured": a.market != nil,
-			"payment_mode": a.cfg.payMode, "ai_configured": a.ai != nil, "x_reader": xMode, "notary": false,
+			"payment_mode": a.cfg.payMode, "ai_configured": a.ai != nil, "x_reader": xMode, "notary": a.cfg.notaryFrom > 0,
 		})
 	})
 	mux.HandleFunc("GET /v1/signing-key", func(w http.ResponseWriter, _ *http.Request) {
@@ -186,6 +187,20 @@ func run(ctx context.Context) error {
 		defer close(workerDone)
 		a.work(worker)
 	}()
+	if start := os.Getenv("MOCKMEE_NOTARY_FROM"); start != "" {
+		from, err := strconv.ParseInt(start, 10, 64)
+		wallet, ok := a.wallet.(*devtoolWallet)
+		if err != nil || from < 1 || !ok || cfg.payMode != "wallet" {
+			return errors.New("notary requires a positive first sequence and devtool testnet wallet")
+		}
+		a.cfg.notaryFrom = from
+		done := make(chan struct{})
+		defer func() { stopWorker(); <-done }()
+		go func() {
+			defer close(done)
+			a.runNotary(worker, wallet)
+		}()
+	}
 
 	address := os.Getenv("MOCKMEE_HTTP_ADDR")
 	if address == "" {

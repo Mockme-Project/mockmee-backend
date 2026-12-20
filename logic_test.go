@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -71,7 +72,7 @@ func TestReadPostWithContractButNoPriceTarget(t *testing.T) {
 	const address = "61ZExsqwkQdbSBDjkPYya4UFHGvCtDCTAzz34iYuf4A"
 	const text = "Narratives rotate, but privacy is getting serious attention right now. $ZEC is leading that conversation, and $ZOGE gives Solana meme traders a way to connect with the same movement.$ZOGE $ZEC\nCA: " + address + " https://t.co/tHZi6Pp8Ux"
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
-	a := &app{now: func() time.Time { return now }}
+	a := &app{now: func() time.Time { return now }, signer: signer{ed25519.NewKeyFromSeed(make([]byte, 32))}}
 	payload, err := json.Marshal(map[string]readInput{"input": {Kind: "text", Value: text, PostedAt: utc(now.Add(-48 * time.Hour)), Caller: "Yahto_113"}})
 	if err != nil {
 		t.Fatal(err)
@@ -87,9 +88,28 @@ func TestReadPostWithContractButNoPriceTarget(t *testing.T) {
 		Text    string
 		ReadID  string `json:"read_id"`
 		Details *unscoredPost
+		Record  signedReceipt
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
+	}
+	if !a.signer.verifySigned(got.Record.Body, got.Record.SHA256, got.Record.Signature) {
+		t.Fatal("invalid post signature")
+	}
+	var body postRecord
+	if json.Unmarshal(got.Record.Body, &body) != nil || body.Kind != "mockmee.post.v1" || body.TextSource != "user_text" || body.PostURL != "" || body.Text != text || body.ZEC != nil {
+		t.Fatal("unexpected signed post")
+	}
+	for _, field := range []string{"caller", "text", "posted_at", "observed_at", "kind", "text_source", "symbols", "contracts", "zec_usd"} {
+		var changed map[string]any
+		if err := json.Unmarshal(got.Record.Body, &changed); err != nil {
+			t.Fatal(err)
+		}
+		changed[field] = "changed"
+		raw, _ := json.Marshal(changed)
+		if a.signer.verifySigned(raw, got.Record.SHA256, got.Record.Signature) {
+			t.Errorf("accepted changed %s", field)
+		}
 	}
 	if got.Status != "none" || got.Caller != "Yahto_113" || got.Text != text || got.ReadID != "" || got.Details == nil {
 		t.Fatalf("unexpected read result: %s", w.Body)

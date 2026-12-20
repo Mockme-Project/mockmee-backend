@@ -28,9 +28,13 @@ func (a *app) ledgerHead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var broken int64
-	_ = a.db.QueryRow(r.Context(), `SELECT count(*) FROM (
+	err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM (
 		SELECT seq, prev_hash, lag(hash) OVER (ORDER BY seq) AS prev_actual, lag(seq) OVER (ORDER BY seq) AS prev_seq FROM mm_receipts) t
-		WHERE (prev_seq IS NULL AND prev_hash <> $1) OR (prev_seq IS NOT NULL AND (prev_hash <> prev_actual OR seq <> prev_seq + 1))`, zeroHash).Scan(&broken)
+		WHERE (prev_seq IS NULL AND (seq <> 1 OR prev_hash <> $1)) OR (prev_seq IS NOT NULL AND (prev_hash <> prev_actual OR seq <> prev_seq + 1))`, zeroHash).Scan(&broken)
+	if err != nil {
+		apiErr(w, http.StatusServiceUnavailable, "service_unavailable", "Could not check ledger continuity.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"head_seq": head, "entries": entries, "chain_intact": broken == 0, "viewing_key": "", "last_block": lastBlock,
 	})
@@ -218,7 +222,7 @@ func short(hash string) string {
 
 // ledgerChecks recomputes the hash and signature and checks the link to the previous entry.
 func (a *app) ledgerChecks(r *http.Request, row receiptRow) []check {
-	checks := []check{{Label: "Hash matches ledger entry #" + strconv.FormatInt(row.Seq, 10), OK: a.signer.verifySigned(row.RawBody, row.Hash, row.Signature), Value: short(row.Hash)}}
+	checks := []check{{Label: "Signature and hash of entry #" + strconv.FormatInt(row.Seq, 10), OK: row.Seq == row.Body.Seq && row.PrevHash == row.Body.PrevHash && a.signer.verifySigned(row.RawBody, row.Hash, row.Signature), Value: short(row.Hash)}}
 	chained := row.PrevHash == zeroHash && row.Seq == 1
 	if row.Seq > 1 {
 		var prev string
@@ -231,9 +235,9 @@ func (a *app) ledgerChecks(r *http.Request, row receiptRow) []check {
 	}
 	checks = append(checks, check{Label: label, OK: chained, Value: short(row.PrevHash)})
 	if row.Pending {
-		return append(checks, check{Label: "Written on Zcash testnet", OK: true, Value: "not yet written (pending notary)"})
+		return checks
 	}
-	return append(checks, check{Label: "Written on Zcash testnet", OK: row.Block > 0, Value: "block " + strconv.FormatInt(row.Block, 10)})
+	return append(checks, check{Label: "Zcash testnet memo (wallet confirmed)", OK: row.Block > 0 && validTxID(row.Txid), Value: "block " + strconv.FormatInt(row.Block, 10)})
 }
 
 func allOK(checks []check) bool {
@@ -275,6 +279,16 @@ func (f fileReceipt) seq() int64 {
 // 512.4 and "512.40" are the same, but any changed figure is caught.
 func (f fileReceipt) matches(row receiptRow) bool {
 	b := row.Body
+	coin, ok := f["coin"].(map[string]any)
+	if !ok || coin["symbol"] != b.Coin.Symbol || coin["name"] != b.Coin.Name || coin["pair"] != b.Coin.Pair || coin["kind"] != b.Coin.Kind || coin["unit"] != b.Coin.Unit || fileReceipt(coin).str("contract") != b.Coin.Contract {
+		return false
+	}
+	if f.str("targetLabel", "target_label") != b.TargetLabel || f.seq() != b.Seq || f.str("hitAt", "hit_at") != b.HitAt {
+		return false
+	}
+	if f.str("tx", "txid") != "" && (f.str("tx", "txid") != row.Txid || f.str("block") != strconv.FormatInt(row.Block, 10)) {
+		return false
+	}
 	num := func(have, want string) bool {
 		x, err1 := decimal.NewFromString(have)
 		y, err2 := decimal.NewFromString(want)
@@ -296,9 +310,9 @@ func sameTime(a, b string) bool {
 
 func (a *app) verify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Kind    string       `json:"kind"`
-		Value   string       `json:"value"`
-		Receipt fileReceipt  `json:"receipt"`
+		Kind    string      `json:"kind"`
+		Value   string      `json:"value"`
+		Receipt fileReceipt `json:"receipt"`
 	}
 	if !decodeBody(w, r, &req, 512<<10) {
 		return
@@ -351,7 +365,7 @@ func (a *app) verify(w http.ResponseWriter, r *http.Request) {
 	if !allOK(checks) {
 		outcome = "tampered"
 	}
-	resp := map[string]any{"outcome": outcome, "seq": seq, "checks": checks, "receipt": shown}
+	resp := map[string]any{"outcome": outcome, "seq": seq, "checks": checks, "receipt": shown, "pending_notary": row.Pending}
 	if outcome == "tampered" {
 		resp["claimed_hash"], resp["claimed_result"] = row.Hash, row.Body.Result
 	}

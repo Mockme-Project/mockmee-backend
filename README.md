@@ -19,11 +19,19 @@ Set `MOCKMEE_PAYMENT_MODE` in `/etc/mockmee/backend.env`:
 
 | Mode | Behaviour |
 | --- | --- |
-| `wallet` | A fresh Orchard-only testnet address per order, confirmed through Zallet after `MOCKMEE_CONFIRMATIONS` blocks. Needs a synced Zebra node and an initialised Zallet wallet. |
+| `wallet` | A fresh testnet address per order. With `DEVTOOL_WALLET_DIR`, the reader syncs through lightwalletd and checks Orchard and Ironwood notes. Zallet is the alternative adapter. |
 | `free` | Orders are confirmed immediately and nothing is charged (`paid_zat` is 0). For testing before the wallet is ready. Throttled to `MOCKMEE_FREE_PER_HOUR` orders per client. |
 | `off` | Checkout answers 503. This is the default when `MOCKMEE_CHECKOUT_ENABLED` is not true. |
 
-Writing the receipt hash to Zcash (the notary) is not implemented. Receipts are issued with `pending_notary: true`, an empty `txid` and block 0, and `/v1/verify` says so.
+### Testnet evidence
+
+Set `MOCKMEE_NOTARY_FROM` to the first eligible receipt number to opt in with the devtool wallet. The wallet must have a readable `identity.txt`, spendable test funds and a working sync. Only paid receipts qualify. Each self-payment returns 1,000 zatoshis to a fresh wallet address and incurs a network fee. The shielded memo contains `mockmee:v1:<seq>:<sha256>`. A durable claim precedes the send. If submission is interrupted, reconcile the wallet and claim manually before retrying. Unresolved submissions pause further sends to avoid duplicate fees.
+
+The worker matches the outgoing memo with the mined incoming output before setting the transaction ID and block. It rechecks recent claims for 24 hours. The transaction ID is public. Confirmation of the encrypted memo contents relies on the issuing wallet. A payment alone does not confirm the memo.
+
+For a live example, open [entry 30](https://api.mockmee.eaco1.xyz/v1/ledger/30). Its testnet transaction is `8d2531ed59fe4586230851a1031f183b354cef312914ce19a9c3b15725ed687c` at height 4766658. The post remains private. Verify the signature and chain link without revealing the post by sending `{"kind":"id","value":"30"}` to `POST /v1/verify`.
+
+Unscored reads can return a signed `mockmee.post.v1` record. It preserves the text source and optional first and last CoinGecko samples within a week after posting. It has no score, payment, or ledger sequence. For either kind of signed file, verify the Ed25519 signature over the SHA-256 digest of the RFC 8785 canonical body using a trusted public key. A signature authenticates the service record. It does not establish authorship of manually supplied text.
 
 ## Environment
 

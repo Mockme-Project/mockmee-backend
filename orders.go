@@ -141,7 +141,11 @@ func (a *app) orderState(ctx context.Context, id string, o orderData) map[string
 			m["progress"] = map[string]int{"done": o.Done, "total": len(o.Links)}
 		}
 		if o.Receipt != nil {
-			m["receipt"] = o.Receipt
+			receipt := *o.Receipt
+			if row, err := a.receiptBySeq(ctx, receipt.Seq); err == nil {
+				receipt.PendingNotary = row.Pending
+			}
+			m["receipt"] = receipt
 		}
 	}
 	return m
@@ -158,10 +162,10 @@ type orderRequest struct {
 	ReadID    string `json:"read_id"`
 	Confirmed struct {
 		Coin        struct{ Symbol, Pair string } `json:"coin"`
-		Direction   string                         `json:"direction"`
-		TargetLabel string                         `json:"target_label"`
-		TargetMult  string                         `json:"target_mult"`
-		Deadline    string                         `json:"deadline"`
+		Direction   string                        `json:"direction"`
+		TargetLabel string                        `json:"target_label"`
+		TargetMult  string                        `json:"target_mult"`
+		Deadline    string                        `json:"deadline"`
 	} `json:"confirmed"`
 	EditedFields  []string `json:"edited_fields"`
 	Publish       bool     `json:"publish"`
@@ -571,15 +575,15 @@ func paidFor(a *app, zat int64) int64 {
 }
 
 type callSpec struct {
-	PostURL, PostKey, Caller, Text                string
-	PostedAt, Deadline                            time.Time
-	PostedAtSource, TextSource, ExtractedBy       string
-	XVerified                                     bool
-	Direction, TargetLabel, TargetMult            string
-	DeadlineAsked string
-	Edited                                        []string
-	Publish                                       bool
-	Paid                                          int64
+	PostURL, PostKey, Caller, Text          string
+	PostedAt, Deadline                      time.Time
+	PostedAtSource, TextSource, ExtractedBy string
+	XVerified                               bool
+	Direction, TargetLabel, TargetMult      string
+	DeadlineAsked                           string
+	Edited                                  []string
+	Publish                                 bool
+	Paid                                    int64
 }
 
 // issueFor computes the result from the price snapshot and writes the receipt to the ledger.
@@ -729,7 +733,6 @@ func (a *app) reportResult(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "failed": failed})
 }
-
 
 // freeAllowed throttles checks that skip payment, so a public testnet server cannot be flooded.
 func (a *app) freeAllowed(w http.ResponseWriter, r *http.Request) bool {

@@ -85,6 +85,15 @@ func (d *devtoolWallet) Notes(ctx context.Context, inv invoice) ([]walletNote, e
 	if err := d.syncIfStale(ctx); err != nil {
 		return nil, err
 	}
+	db, err := d.openWallet()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return readNotes(ctx, db, inv)
+}
+
+func (d *devtoolWallet) openWallet() (*sql.DB, error) {
 	path, err := filepath.Abs(filepath.Join(d.dir, "data.sqlite"))
 	if err != nil {
 		return nil, err
@@ -94,12 +103,10 @@ func (d *devtoolWallet) Notes(ctx context.Context, inv invoice) ([]walletNote, e
 		path = "/" + path
 	}
 	file := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
-	dsn := file.String()
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
+	return sql.Open("sqlite", file.String())
+}
+
+func readNotes(ctx context.Context, db *sql.DB, inv invoice) ([]walletNote, error) {
 	var tip sql.NullInt64
 	if err := db.QueryRowContext(ctx, `SELECT max(height) FROM blocks`).Scan(&tip); err != nil {
 		return nil, err
