@@ -1,70 +1,73 @@
 # Mockmee Backend
 
-Mockmee turns a completed ZEC/USD market call into a signed receipt. The Go API fetches hourly CoinGecko samples, creates a shielded Zcash testnet invoice, tracks confirmation depth through a private Zallet wallet, and signs the resulting receipt. PostgreSQL stores price previews, payment state, and receipts.
+Mockmee turns a completed price call on X into a signed, hash-chained receipt. The Go API reads the post, extracts the call with an AI model (with a rules fallback), looks up real CoinGecko prices between the post and the deadline, works out the result, and writes the receipt to a ledger in PostgreSQL. Payment is a shielded Zcash testnet invoice tracked through a private Zallet wallet.
 
-The checkout charges **0.02 TAZ**. A fresh Orchard-only testnet address is assigned to every order. An order is ready after the configured number of on-chain confirmations, which defaults to three.
+Only ZEC calls are supported. Posts about other coins return `out_of_scope`.
 
-The repository is maintained by [Al-User12](https://github.com/Al-User12).
+## How a check works
 
-## Requirements
+1. `POST /v1/reads` takes an X link (or pasted text with a post time). The post time of a link comes from its snowflake ID. The text comes from the X API when `X_BEARER_TOKEN` is set, otherwise from the public oEmbed endpoint. The AI extracts coin, direction, target and deadline; if it fails the rules in `ai.go` take over, and the receipt records which one read the call.
+2. The call price is the first CoinGecko sample at or after the post. A call whose window has not ended yet (deadline later than one hour ago) is rejected with `call_still_open`.
+3. `POST /v1/orders` re-validates what the payer confirmed (direction against target, deadline window) and records which fields differ from the read in `edited_fields`.
+4. When payment is confirmed the worker advances `pricing`, `computing`, `notarizing`, `memo`, `done`. The receipt is signed (Ed25519 over the SHA-256 of its RFC 8785 form) and chained to the previous entry through `prev_hash`.
 
-- Go 1.24 or later and PostgreSQL 16
-- A CoinGecko Demo key for the historical ZEC/USD endpoint
-- A synced Zallet testnet wallet with a dedicated Unified Account and an authenticated private RPC endpoint
+Rules: a long call is `called` when the peak reaches `call price x target multiple`, a short call when the low falls to it. The result is `now / call` for long and `call / now` for short.
 
-Zallet's Zebra backend runs on Linux with an indexer-enabled Zebra node on the same host. From a workstation, forward the wallet's loopback RPC port over SSH. Keep the wallet and its mnemonic on the Linux host. [Zallet setup](https://zcash.github.io/zallet/guide/setup.html) · [Zallet platform support](https://zcash.github.io/zallet/guide/platform-support.html) · [CoinGecko Demo authentication](https://docs.coingecko.com/demo/reference/authentication)
+## Payment modes
 
-## Set up and run
+Set `MOCKMEE_PAYMENT_MODE` in `/etc/mockmee/backend.env`:
 
-1. Create a PostgreSQL database and give the application role permission to create tables in its schema. Use the same database and wallet account on restart so assigned diversifiers remain reserved.
-2. Copy `.env.example` to `.env`. Fill in the database URL, CoinGecko credential, and private Zallet RPC details. Generate a signing seed with `openssl rand -hex 32` and keep it across restarts. Protect `.env` with `chmod 600 .env`.
-3. If Zallet is on a separate host, run the tunnel in a dedicated terminal with `sh scripts/zallet-testnet-tunnel.sh wallet-host`. Replace `wallet-host` with your SSH alias or `user@host`.
-4. Run the provider check, load the environment, and start the API.
+| Mode | Behaviour |
+| --- | --- |
+| `wallet` | A fresh Orchard-only testnet address per order, confirmed through Zallet after `MOCKMEE_CONFIRMATIONS` blocks. Needs a synced Zebra node and an initialised Zallet wallet. |
+| `free` | Orders are confirmed immediately and nothing is charged (`paid_zat` is 0). For testing before the wallet is ready. Throttled to `MOCKMEE_FREE_PER_HOUR` orders per client. |
+| `off` | Checkout answers 503. This is the default when `MOCKMEE_CHECKOUT_ENABLED` is not true. |
 
-```sh
-python3 scripts/check-testnet.py
-set -a
-. ./.env
-set +a
-go run .
-```
+Writing the receipt hash to Zcash (the notary) is not implemented. Receipts are issued with `pending_notary: true`, an empty `txid` and block 0, and `/v1/verify` says so.
 
-The service listens at `http://127.0.0.1:8080` by default. Run `python3 scripts/check-testnet.py --coingecko-only` to check the Demo key while Zallet is syncing. The preflight is read-only and creates no invoices.
+## Environment
 
-## Deploy to Linux
+| Variable | Use |
+| --- | --- |
+| `DATABASE_URL`, `MOCKMEE_SIGNING_SEED_HEX` | Required. Keep the seed across restarts or old receipts stop verifying. |
+| `MOCKMEE_PAYMENT_MODE` | `wallet`, `free` or `off`. |
+| `COINGECKO_DEMO_API_KEY` | Optional. Without it the public CoinGecko API is used. Prices are fetched in 30 day chunks and cached in PostgreSQL. |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | OpenAI-compatible chat completions endpoint. All three enable the AI reader. |
+| `X_BEARER_TOKEN` | Optional X API v2 bearer token. oEmbed is the fallback. |
+| `ZALLET_RPC_URL`, `ZALLET_RPC_USER`, `ZALLET_RPC_PASSWORD`, `ZALLET_ACCOUNT_UUID` | Wallet mode only. |
+| `MOCKMEE_PRICE_ZAT`, `MOCKMEE_CONFIRMATIONS`, `MOCKMEE_MIN_CALLS`, `MOCKMEE_FREE_PER_HOUR`, `MOCKMEE_HTTP_ADDR` | Defaults: 2000000, 3, 3, 10, `127.0.0.1:8080`. |
 
-The [systemd and Caddy templates](deploy/) support a staged deployment. Install the Go binary as `/opt/mockmee/bin/mockmee-api`, give the `mockmee` system user access to its PostgreSQL database, and put the database URL, signing seed, and `MOCKMEE_CHECKOUT_ENABLED=false` in the root-owned `/etc/mockmee/backend.env` with mode `0600`. Keep a protected backup of the deployment signing seed to preserve receipt verification across rebuilds.
+## API
 
-Install Caddy as `/opt/mockmee/bin/caddy`, copy `deploy/Caddyfile` to `/etc/mockmee/Caddyfile`, and set `MOCKMEE_PUBLIC_IP` in `/etc/mockmee/edge.env`. Allow inbound TCP 80 and 443 for HTTPS and certificate issuance. Install and enable the API and edge units from `deploy/`. Go, PostgreSQL, and the wallet RPC can stay on loopback or use local sockets. Caddy serves `/v1/*` over HTTPS. Check `/v1/health` and `/v1/signing-key` against the public origin before connecting the frontend.
-
-For the existing Vercel project, set `MOCKMEE_API_ORIGIN` in the Production environment to the HTTPS backend origin with no path, then redeploy. Check `/api/mockmee/v1/health` on the frontend domain. Keep CoinGecko and Zallet credentials on the backend host.
-
-The Zebra and Zallet templates target a shared Linux host. Build an [indexer-enabled Zebra](https://zebra.zfnd.org/user/indexers.html) that matches the [Zallet state format](https://zcash.github.io/zallet/guide/setup.html). Install `zebrad`, `zallet`, and its `zallet-zebra` companion in `/opt/mockmee/bin`. Create the `mockmee-chain` system account, install the testnet TOML files under `/etc/mockmee`, and install the chain units. Start Zebra and let it sync. Initialize and back up the testnet wallet, configure the authenticated loopback RPC, and start Zallet. Run the provider preflight with the backend environment, then set `MOCKMEE_CHECKOUT_ENABLED=true` and restart the API when both CoinGecko and Zallet pass.
-
-Install the Rust CLI using the [Mockmee SDK instructions](https://github.com/mockmee/mockmee-sdk). Cargo builds the Rust packages as dependencies of that CLI.
-
-## API overview
+Order and owner endpoints use `Authorization: Bearer <token>`. The order token is returned once by `POST /v1/orders` and `POST /v1/reports`. The owner token is returned once when the receipt is done.
 
 | Route | Use |
 | --- | --- |
-| `GET /v1/health` | Service, testnet, pricing configuration, and checkout state |
-| `GET /v1/signing-key` | Issuer Ed25519 public key and key ID |
-| `POST /v1/reads` | Validate a completed call and capture an hourly price snapshot |
-| `POST /v1/orders` | Create or resume the testnet invoice for a preview |
-| `GET /v1/orders/{id}` | Read the invoice, confirmed amount, and status |
-| `GET /v1/receipts/{id}` | Download the order's signed receipt JSON |
-| `POST /v1/verify` | Verify a signed receipt file with the configured issuer key |
+| `GET /v1/health`, `GET /v1/quote`, `GET /v1/signing-key` | Status, price in ZEC and USD, issuer key |
+| `POST /v1/reads` | Read a post and return the parsed call |
+| `POST /v1/orders`, `GET/DELETE /v1/orders/{id}`, `POST /v1/orders/{id}/renew`, `POST /v1/orders/{id}/return-address` | Checkout |
+| `POST /v1/reports`, `GET /v1/reports/{id}` | Report card for 1 to 10 posts from one account |
+| `GET /v1/receipts`, `GET /v1/receipts/{seq}`, `.../series`, `.../signed`, `POST .../publish` | Explore, one receipt (private ones need `?key=`), price series, SDK file, publish |
+| `GET /v1/explore/top-callers`, `GET /v1/search` | Public receipts only |
+| `GET /v1/ledger`, `/head`, `/stats`, `/{seq}` | Ledger entries, chain status, statistics |
+| `POST /v1/verify`, `POST /v1/restore` | Check an ID, link or file against the ledger; restore receipts |
 
-Order endpoints use `Authorization: Bearer <token>`, with a client-generated random 32-byte value encoded in hex. The frontend uses one token per order. Only the token hash is stored in PostgreSQL. The signed export contains the call, price samples, and result, without the payment address or bearer credential. The signature attests to Mockmee's receipt data. The wallet supplies payment confirmations.
+## Run and deploy
+
+```sh
+set -a; . ./.env; set +a
+go run .
+```
+
+Install the binary as `/opt/mockmee/bin/mockmee-api` and use the units and Caddyfile in [deploy/](deploy/). Point an A record for the API hostname at the server before starting Caddy so it can get a certificate. Set `MOCKMEE_API_ORIGIN` in the frontend to `https://<api hostname>` with no path.
 
 ## Tests
 
 ```sh
-go test ./...
 go vet ./...
+go test ./...
+MOCKMEE_LIVE=1 go test -run Live -v ./...   # real X oEmbed and CoinGecko
 ```
-
-Set `MOCKMEE_TEST_DATABASE_URL` to a development PostgreSQL connection and rerun `go test -v ./...` for the integration test. It uses an isolated schema and fixture providers to exercise checkout, underpayment, confirmation depth, authenticated receipt retrieval, and tamper rejection. The keyless public CoinGecko ZEC/USD data path has also been checked independently. Completing the live payment test requires an initialized Zallet testnet host and working provider credentials.
 
 ## Related repositories
 
@@ -72,4 +75,4 @@ Set `MOCKMEE_TEST_DATABASE_URL` to a development PostgreSQL connection and rerun
 - [Mockmee Packages](https://github.com/mockmee/mockmee-packages)
 - [Mockmee SDK](https://github.com/mockmee/mockmee-sdk)
 
-This is a testnet prototype. Overpay inference, automatic refunds, and on-chain receipt anchoring are planned milestones.
+This is a testnet prototype.

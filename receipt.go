@@ -1,32 +1,52 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"time"
 
 	"github.com/gowebpki/jcs"
 )
 
-type receiptBody struct {
-	Version        int        `json:"version"`
-	ID             string     `json:"id"`
-	IssuedAt       string     `json:"issued_at"`
-	Market         string     `json:"market"`
-	PostedAtSource string     `json:"posted_at_source"`
-	Payment        payment    `json:"payment"`
-	Assessment     assessment `json:"assessment"`
-}
+const zeroHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
-type payment struct {
-	Network       string `json:"network"`
-	AmountZat     int64  `json:"amount_zat"`
-	Confirmations int64  `json:"confirmations"`
+// receiptBody is the object that gets hashed (RFC 8785) and signed. Every number
+// is a decimal string so other languages reproduce the same bytes.
+type receiptBody struct {
+	Version        int      `json:"version"`
+	Seq            int64    `json:"seq"`
+	IssuedAt       string   `json:"issued_at"`
+	Market         string   `json:"market"`
+	PostURL        string   `json:"post_url"`
+	Caller         string   `json:"caller"`
+	XVerified      bool     `json:"x_verified"`
+	PostedAt       string   `json:"posted_at"`
+	PostedAtSource string   `json:"posted_at_source"`
+	Text           string   `json:"text"`
+	TextSource     string   `json:"text_source"`
+	Coin           apiCoin  `json:"coin"`
+	Direction      string   `json:"direction"`
+	TargetLabel    string   `json:"target_label"`
+	TargetMult     string   `json:"target_mult"`
+	Deadline       string   `json:"deadline"`
+	DeadlineAsked  string   `json:"deadline_requested,omitempty"`
+	ExtractedBy    string   `json:"extracted_by"`
+	EditedFields   []string `json:"edited_fields"`
+	PriceSource    string   `json:"price_source"`
+	CallPrice      string   `json:"call_price"`
+	Peak           string   `json:"peak"`
+	PeakAt         string   `json:"peak_at"`
+	Low            string   `json:"low"`
+	LowAt          string   `json:"low_at"`
+	Now            string   `json:"now"`
+	HitAt          string   `json:"hit_at,omitempty"`
+	Result         string   `json:"result"`
+	USD100         string   `json:"usd_100"`
+	Verdict        string   `json:"verdict"`
+	PrevHash       string   `json:"prev_hash"`
 }
 
 type signedReceipt struct {
@@ -47,56 +67,35 @@ func (s signer) keyID() string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (s signer) issue(order orderRecord, confirmations int64, now time.Time) (signedReceipt, error) {
-	body := receiptBody{
-		Version: 1, ID: order.ID, IssuedAt: utc(now), Market: "ZEC/USD", PostedAtSource: "user_input",
-		Payment:    payment{Network: "zcash:testnet", AmountZat: order.AmountZat, Confirmations: confirmations},
-		Assessment: order.Assessment,
-	}
-	data, err := json.Marshal(body)
+// canonical returns the RFC 8785 form of v and its SHA-256 digest.
+func canonical(v any) ([]byte, [32]byte, error) {
+	data, err := json.Marshal(v)
 	if err != nil {
-		return signedReceipt{}, err
+		return nil, [32]byte{}, err
 	}
-	canonical, err := jcs.Transform(data)
+	out, err := jcs.Transform(data)
 	if err != nil {
-		return signedReceipt{}, err
+		return nil, [32]byte{}, err
 	}
-	digest := sha256.Sum256(canonical)
-	return signedReceipt{
-		Body: canonical, SHA256: hex.EncodeToString(digest[:]), KeyID: s.keyID(),
-		Signature: hex.EncodeToString(ed25519.Sign(s.key, digest[:])),
-	}, nil
+	return out, sha256.Sum256(out), nil
 }
 
-func (s signer) verify(receipt signedReceipt) bool {
-	if receipt.KeyID != s.keyID() || len(receipt.SHA256) != 64 || len(receipt.Signature) != 128 {
-		return false
-	}
-	signature, err := hex.DecodeString(receipt.Signature)
-	if err != nil {
-		return false
-	}
-	canonical, err := jcs.Transform(receipt.Body)
-	if err != nil {
-		return false
-	}
-	digest := sha256.Sum256(canonical)
-	if receipt.SHA256 != hex.EncodeToString(digest[:]) || !ed25519.Verify(s.publicKey(), digest[:], signature) {
-		return false
-	}
-	var body receiptBody
-	return strictJSON(bytes.NewReader(receipt.Body), &body) == nil &&
-		body.Version == 1 && body.Market == "ZEC/USD" && body.Payment.Network == "zcash:testnet" &&
-		body.Payment.AmountZat > 0 && body.Payment.Confirmations > 0
+func (s signer) sign(digest [32]byte) string {
+	return hex.EncodeToString(ed25519.Sign(s.key, digest[:]))
 }
 
-func (s signer) verifyFile(data []byte, receipt *signedReceipt) bool {
-	if strictJSON(bytes.NewReader(data), receipt) != nil {
+func (s signer) envelope(body []byte, digest [32]byte) signedReceipt {
+	return signedReceipt{Body: body, SHA256: hex.EncodeToString(digest[:]), KeyID: s.keyID(), Signature: s.sign(digest)}
+}
+
+// verifySigned checks a stored body against its hash and signature.
+func (s signer) verifySigned(body json.RawMessage, hash, signature string) bool {
+	canon, digest, err := canonical(json.RawMessage(body))
+	if err != nil || hex.EncodeToString(digest[:]) != hash || len(signature) != 128 {
 		return false
 	}
-	// Reject duplicate keys in the envelope before trusting the decoded fields.
-	_, err := jcs.Transform(data)
-	return err == nil && s.verify(*receipt)
+	sig, err := hex.DecodeString(signature)
+	return err == nil && ed25519.Verify(s.publicKey(), digest[:], sig) && len(canon) > 0
 }
 
 func strictJSON(data io.Reader, dst any) error {
@@ -110,3 +109,4 @@ func strictJSON(data io.Reader, dst any) error {
 	}
 	return nil
 }
+

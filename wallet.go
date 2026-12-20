@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const invoiceZat int64 = 2_000_000
@@ -104,14 +105,15 @@ func testnetUnifiedAddress(address string) bool {
 }
 
 type walletNote struct {
-	TxID           string `json:"txid"`
-	Pool           string `json:"pool"`
-	OutputIndex    *int64 `json:"outindex"`
-	ValueZat       *int64 `json:"valueZat"`
-	Address        string `json:"address"`
-	Confirmations  int64  `json:"confirmations"`
-	WalletInternal bool   `json:"walletInternal"`
-	Change         bool   `json:"change"`
+	TxID           string    `json:"txid"`
+	Pool           string    `json:"pool"`
+	OutputIndex    *int64    `json:"outindex"`
+	ValueZat       *int64    `json:"valueZat"`
+	Address        string    `json:"address"`
+	Confirmations  int64     `json:"confirmations"`
+	MinedAt        time.Time `json:"-"`
+	WalletInternal bool      `json:"walletInternal"`
+	Change         bool      `json:"change"`
 }
 
 func (z zallet) Notes(ctx context.Context, inv invoice) ([]walletNote, error) {
