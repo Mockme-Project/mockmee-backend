@@ -29,7 +29,22 @@ Set `MOCKMEE_NOTARY_FROM` to the first eligible receipt number to opt in with th
 
 The worker matches the outgoing memo with the mined incoming output before setting the transaction ID and block. It rechecks recent claims for 24 hours. The transaction ID is public. Confirmation of the encrypted memo contents relies on the issuing wallet. A payment alone does not confirm the memo.
 
-For a live example, open [entry 30](https://api.mockmee.eaco1.xyz/v1/ledger/30). Its testnet transaction is `8d2531ed59fe4586230851a1031f183b354cef312914ce19a9c3b15725ed687c` at height 4766658. The post remains private. Verify the signature and chain link without revealing the post by sending `{"kind":"id","value":"30"}` to `POST /v1/verify`.
+For a live example, open [entry 30](https://api.mockmee.eaco1.xyz/v1/ledger/30). Its shielded transaction is `8d2531ed59fe4586230851a1031f183b354cef312914ce19a9c3b15725ed687c` at height 4766658. The post remains private. Verify the signature and chain link without revealing the post by sending `{"kind":"id","value":"30"}` to `POST /v1/verify`.
+
+### Independent testnet check
+
+An optional second transaction creates a publicly checkable output. Set `MOCKMEE_PUBLIC_ANCHOR_FROM` to a sequence at or above `MOCKMEE_NOTARY_FROM` to enable this for paid receipts. The worker waits for ten confirmations of the shielded memo before submitting the public output. Budget 1,000 unrecoverable test zatoshis plus fees per receipt. An unresolved submission blocks the public queue until an operator reconciles it. Never delete a claim to retry an uncertain send.
+
+The P2PKH payload is the first 20 bytes of SHA-256 of UTF-8 `mockmee:testnet:v1:<decimal seq>:<lowercase receipt hash>`, with testnet Base58Check prefix `1d25`. No private text or access key goes into the output. Entry 30 was confirmed at height 4766728.
+
+Download [the standalone verifier](https://mockmee.eaco1.xyz/verify-zcash.mjs) and run it with Node.js 22 or newer. The first command verifies a signed file against the pinned issuer key and checks the derived address. The second checks only the supplied digest and public transaction.
+
+```sh
+node verify-zcash.mjs signed-receipt.json
+node verify-zcash.mjs 30 18babe22f5a299d364dc654378754149f3faf53f137fe5aeba7a1a8a1139707c 94166a3bef06f240f4aed5c78e42bd97dcb61e7497818bf9c1c122048b45c568
+```
+
+The verifier uses GetAddressUtxos on testnet.zec.rocks. Set LIGHTWALLETD to a trusted HTTPS endpoint backed by your own synced testnet node for independent validation. A public output establishes a commitment to the digest by that block. Anyone can create an output. Only the signature authenticates the issuer.
 
 Unscored reads can return a signed `mockmee.post.v1` record. It preserves the text source and optional first and last CoinGecko samples within a week after posting. It has no score, payment, or ledger sequence. For either kind of signed file, verify the Ed25519 signature over the SHA-256 digest of the RFC 8785 canonical body using a trusted public key. A signature authenticates the service record. It does not establish authorship of manually supplied text.
 

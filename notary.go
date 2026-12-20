@@ -81,6 +81,9 @@ func (a *app) runNotary(ctx context.Context, d *devtoolWallet) {
 	for {
 		job, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		err := a.notarize(job, d)
+		if err == nil && a.cfg.publicFrom > 0 {
+			err = a.publicAnchor(job, d)
+		}
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("testnet notary", "error", err)

@@ -21,6 +21,7 @@ import (
 
 type config struct {
 	notaryFrom int64
+	publicFrom int64
 	priceZat   int64
 	minCalls   int
 	freeHour   int
@@ -194,6 +195,13 @@ func run(ctx context.Context) error {
 			return errors.New("notary requires a positive first sequence and devtool testnet wallet")
 		}
 		a.cfg.notaryFrom = from
+		if val := os.Getenv("MOCKMEE_PUBLIC_ANCHOR_FROM"); val != "" {
+			start, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || start < from {
+				return errors.New("invalid first public anchor sequence")
+			}
+			a.cfg.publicFrom = start
+		}
 		done := make(chan struct{})
 		defer func() { stopWorker(); <-done }()
 		go func() {

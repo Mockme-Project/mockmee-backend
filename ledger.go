@@ -13,12 +13,15 @@ import (
 )
 
 type ledgerEntry struct {
-	Seq         int64  `json:"seq"`
-	ReceiptHash string `json:"receipt_hash"`
-	PrevHash    string `json:"prev_hash"`
-	WrittenAt   string `json:"written_at"`
-	Txid        string `json:"txid"`
-	Block       int64  `json:"block"`
+	PublicAddress string `json:"public_address,omitempty"`
+	PublicTx      string `json:"public_txid,omitempty"`
+	PublicBlock   int64  `json:"public_block,omitempty"`
+	Seq           int64  `json:"seq"`
+	ReceiptHash   string `json:"receipt_hash"`
+	PrevHash      string `json:"prev_hash"`
+	WrittenAt     string `json:"written_at"`
+	Txid          string `json:"txid"`
+	Block         int64  `json:"block"`
 }
 
 func (a *app) ledgerHead(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +52,7 @@ func (a *app) ledgerList(w http.ResponseWriter, r *http.Request) {
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, err := a.db.Query(r.Context(), `SELECT seq, hash, prev_hash, written_at, txid, block FROM mm_receipts WHERE seq <= $1 ORDER BY seq DESC LIMIT $2`, before, limit)
+	rows, err := a.db.Query(r.Context(), ledgerSQL+" WHERE r.seq <= $1 ORDER BY r.seq DESC LIMIT $2", before, limit)
 	if err != nil {
 		apiErr(w, http.StatusServiceUnavailable, "service_unavailable", "The ledger is temporarily unavailable. Retry this request.")
 		return
@@ -59,7 +62,7 @@ func (a *app) ledgerList(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var e ledgerEntry
 		var at time.Time
-		if err := rows.Scan(&e.Seq, &e.ReceiptHash, &e.PrevHash, &at, &e.Txid, &e.Block); err != nil {
+		if err := rows.Scan(&e.Seq, &e.ReceiptHash, &e.PrevHash, &at, &e.Txid, &e.Block, &e.PublicAddress, &e.PublicTx, &e.PublicBlock); err != nil {
 			apiErr(w, http.StatusServiceUnavailable, "service_unavailable", "The ledger is temporarily unavailable. Retry this request.")
 			return
 		}
@@ -69,12 +72,15 @@ func (a *app) ledgerList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+const ledgerSQL = `SELECT r.seq,r.hash,r.prev_hash,r.written_at,r.txid,r.block,coalesce(p.address,''),coalesce(p.txid,''),coalesce(p.height,0)
+FROM mm_receipts r LEFT JOIN mm_public_anchors p ON p.seq=r.seq`
+
 func (a *app) ledgerEntry(w http.ResponseWriter, r *http.Request) {
 	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
 	var e ledgerEntry
 	var at time.Time
 	if err == nil {
-		err = a.db.QueryRow(r.Context(), `SELECT seq, hash, prev_hash, written_at, txid, block FROM mm_receipts WHERE seq = $1`, seq).Scan(&e.Seq, &e.ReceiptHash, &e.PrevHash, &at, &e.Txid, &e.Block)
+		err = a.db.QueryRow(r.Context(), ledgerSQL+" WHERE r.seq = $1", seq).Scan(&e.Seq, &e.ReceiptHash, &e.PrevHash, &at, &e.Txid, &e.Block, &e.PublicAddress, &e.PublicTx, &e.PublicBlock)
 	}
 	if err != nil {
 		apiErr(w, http.StatusNotFound, "not_found", "There is no ledger entry with that number.")
