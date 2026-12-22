@@ -4,6 +4,8 @@ Mockmee turns a completed price call on X into a signed, hash-chained receipt. T
 
 Only ZEC calls are supported. Posts about other coins return `out_of_scope`.
 
+The API at `api.mockmee.eaco1.xyz` runs a newer build that also reads other assets, including Solana tokens. That code is not in this repository yet.
+
 ## How a check works
 
 1. `POST /v1/reads` takes an X link (or pasted text with a post time). The post time of a link comes from its snowflake ID. The text comes from the X API when `X_BEARER_TOKEN` is set, otherwise from the public oEmbed endpoint. The AI extracts coin, direction, target and deadline; if it fails the rules in `ai.go` take over, and the receipt records which one read the call.
@@ -94,7 +96,7 @@ MOCKMEE_LIVE=1 go test -run Live -v ./...   # real X oEmbed and CoinGecko
 
 ## Related repositories
 
-- [Mockmee Frontend](https://github.com/Al-User12/mockmee-frontend)
+- [Mockmee Frontend](https://github.com/mockmee/mockmee-frontend)
 - [Mockmee Packages](https://github.com/mockmee/mockmee-packages)
 - [Mockmee SDK](https://github.com/mockmee/mockmee-sdk)
 
