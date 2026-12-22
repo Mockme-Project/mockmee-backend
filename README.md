@@ -1,10 +1,23 @@
-# Mockmee Backend
+# MockMe Backend
 
-Mockmee turns a completed price call on X into a signed, hash-chained receipt. The Go API reads the post, extracts the call with an AI model (with a rules fallback), looks up real CoinGecko prices between the post and the deadline, works out the result, and writes the receipt to a ledger in PostgreSQL. Payment is a shielded Zcash testnet invoice tracked through a private Zallet wallet.
+The Go service behind [MockMe](https://github.com/Mockme-Project/mockmee-frontend), an entry in the CoinGecko Long Tail Bonus Bounty. It reads a price call from a post, scores it with CoinGecko history, and signs a receipt that anyone can check.
 
-Only ZEC calls are supported. Posts about other coins return `out_of_scope`.
+## Where CoinGecko is used
 
-The API at `api.mockmee.eaco1.xyz` runs a newer build that also reads other assets, including Solana tokens. That code is not in this repository yet.
+| Purpose | Endpoint | Code |
+| --- | --- | --- |
+| Score a call | `/coins/zcash/market_chart/range` | [`pricing.go`](pricing.go), [`compute.go`](compute.go) |
+| Quote the checkout price in USD | `/simple/price` | [`pricing.go`](pricing.go) |
+
+History is fetched in 30 day chunks and cached in PostgreSQL, so many checks need few API calls. A window with a gap longer than two hours is refused.
+
+## What this repository covers
+
+This code scores ZEC calls. Posts about other coins return `out_of_scope`.
+
+The API at `api.mockmee.eaco1.xyz` runs a newer build that also scores other assets, including Solana tokens by mint address. That code is not in this repository yet. To see the Solana pricing rules in public code, read [mockmee-packages](https://github.com/Mockme-Project/mockmee-packages).
+
+MockMe is a testnet prototype. Checkout and the onchain commitment use Zcash testnet.
 
 ## How a check works
 
@@ -96,8 +109,6 @@ MOCKMEE_LIVE=1 go test -run Live -v ./...   # real X oEmbed and CoinGecko
 
 ## Related repositories
 
-- [Mockmee Frontend](https://github.com/mockmee/mockmee-frontend)
-- [Mockmee Packages](https://github.com/mockmee/mockmee-packages)
-- [Mockmee SDK](https://github.com/mockmee/mockmee-sdk)
-
-This is a testnet prototype.
+- [mockmee-frontend](https://github.com/Mockme-Project/mockmee-frontend): the web app
+- [mockmee-sdk](https://github.com/Mockme-Project/mockmee-sdk): checks receipts against CoinGecko from the command line
+- [mockmee-packages](https://github.com/Mockme-Project/mockmee-packages): CoinGecko pricing and receipt crates in Rust
